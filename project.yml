@@ -1,0 +1,140 @@
+﻿name: AppleX
+options:
+  bundleIdPrefix: com.applex
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
+    GCC_TREAT_WARNINGS_AS_ERRORS: NO
+    CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED: YES
+    ENABLE_MODULE_VERIFIER: YES
+
+targets:
+  AppleX:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AppleX
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/AppleX.entitlements"
+          - "Resources/Patches"
+          # Notes are not app resources: two of them share a basename and the
+          # bundle copy would collide on README.md.
+          - "**/*.md"
+      # Packages are served by the edge and cached on device; none ship in
+      # the IPA. The catalogue and its hashes stay in ContentData.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.applex.external
+        PRODUCT_NAME: AppleX
+        INFOPLIST_FILE: AppleX/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AppleX/Resources/AppleX.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "94"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_EMIT_LOC_STRINGS: NO
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_BITCODE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: AppleX/AppleX-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        OTHER_LDFLAGS: "$(inherited) -framework FileProvider"
+      configs:
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+          SWIFT_COMPILATION_MODE: wholemodule
+          VALIDATE_PRODUCT: YES
+          GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) APPLEX_RELEASE=1"
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+          SWIFT_COMPILATION_MODE: incremental
+          ONLY_ACTIVE_ARCH: YES
+    postBuildScripts:
+      - name: Seal integrity manifest
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ "${APPLEX_SEAL:-0}" != "1" ]; then
+            echo "note: integrity seal skipped (APPLEX_SEAL != 1)"
+            exit 0
+          fi
+          PIN_ARG=""
+          if [ -n "${APPLEX_PIN:-}" ]; then
+            PIN_ARG="--pin ${APPLEX_PIN}"
+          fi
+          "${APPLEX_PYTHON:-python3}" "${SRCROOT}/tools/seal_build.py" \
+            "${TARGET_BUILD_DIR}/${WRAPPER_NAME}" ${PIN_ARG}
+    scheme:
+      gatherCoverageData: false
+      testTargets:
+        - AppleXTests
+    dependencies:
+      - target: AppleXWidgets
+
+  AppleXWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AppleXWidgets
+        excludes:
+          - "Info.plist"
+    info:
+      path: AppleXWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: APPLEX IOS
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.applex.external.widgets
+        PRODUCT_NAME: AppleXWidgets
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "94"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+
+  AppleXTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AppleXTests
+    dependencies:
+      - target: AppleX
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.applex.external.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # The target keeps its internal name; the product is AppleX.app.
+        # Xcodegen derives TEST_HOST from the target name and looked for
+        # AppleX.app, so the test bundle never found its host.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AppleX.app/AppleX"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  AppleXUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AppleXUITests
+    dependencies:
+      - target: AppleX
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.applex.external.uitests
+        GENERATE_INFOPLIST_FILE: YES

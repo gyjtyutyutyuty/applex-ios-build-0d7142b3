@@ -1,0 +1,7 @@
+#import "Sandbox/worse_query/worse_query.h"
+#import "Sandbox/MCM/mcm_bridge.h"
+#import "Sandbox/MI/MobileInstallationBridge.h"
+#import "Sandbox/Exploit/bad_query.h"
+#import "Sandbox/Exploit/kexploit_opa334.h"
+#import "Sandbox/Exploit/kutils.h"
+#import "Sandbox/Exploit/sandbox_escape.h"
