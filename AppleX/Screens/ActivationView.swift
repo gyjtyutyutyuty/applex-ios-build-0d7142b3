@@ -350,7 +350,7 @@ struct ActivationView: View {
     private var community: some View {
         Button {
             Haptics.tap()
-            guard let url = URL(string: "https://discord.gg/yMFt4Bm6y") else { return }
+            guard let url = URL(string: "https://discord.gg/mHpyqf2q") else { return }
             UIApplication.shared.open(url)
         } label: {
             HStack(spacing: 14) {
@@ -425,7 +425,7 @@ struct ActivationView: View {
     private var support: some View {
         HStack(spacing: 10) {
             GhostButton(title: "Discord", systemImage: "bubble.left.and.bubble.right.fill") {
-                if let url = URL(string: "https://discord.gg/yMFt4Bm6y") {
+                if let url = URL(string: "https://discord.gg/mHpyqf2q") {
                     UIApplication.shared.open(url)
                 }
             }

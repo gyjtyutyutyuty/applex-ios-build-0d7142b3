@@ -335,11 +335,9 @@ enum ContentData {
     /// Only the channel the owner actually runs. Everything else that used
     /// this name was made up.
     static let socials: [SocialLink] = [
-        SocialLink(id: "discord", label: "Discord", handle: "discord.gg/yMFt4Bm6y", glyph: "bubble",
-                   url: "https://discord.gg/yMFt4Bm6y"),
-        SocialLink(id: "tiktok-raiden", label: "TikTok · Raiden", handle: "@raiden.hack", glyph: "music",
-                   url: "https://www.tiktok.com/@raiden.hack"),
-        SocialLink(id: "tiktok-cxrajito", label: "TikTok · Cxrajito", handle: "@cxrajito2.0", glyph: "music",
-                   url: "https://www.tiktok.com/@cxrajito2.0"),
+        SocialLink(id: "discord", label: "Discord", handle: "discord.gg/mHpyqf2q", glyph: "bubble",
+                   url: "https://discord.gg/mHpyqf2q"),
+        SocialLink(id: "tiktok", label: "TikTok", handle: "@lfasst.xx", glyph: "music",
+                   url: "https://www.tiktok.com/@lfasst.xx"),
     ]
 }

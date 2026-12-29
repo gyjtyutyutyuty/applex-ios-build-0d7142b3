@@ -98,7 +98,7 @@ struct UpdateGateView: View {
             Spacer()
             PrimaryButton(title: "Ir al canal oficial", systemImage: "arrow.up.right") {
                 Haptics.tap()
-                if let url = URL(string: "https://discord.gg/yMFt4Bm6y") {
+                if let url = URL(string: "https://discord.gg/mHpyqf2q") {
                     UIApplication.shared.open(url)
                 }
             }
