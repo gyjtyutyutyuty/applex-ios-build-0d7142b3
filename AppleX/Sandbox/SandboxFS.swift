@@ -20,13 +20,21 @@ enum SandboxFS {
         let clean = normalised(path)
         var st = stat()
         guard lstat(clean, &st) == 0 else { return false }
+        // faccessat(W_OK) ignores the sandbox extension: with a stale token it
+        // reports writable while open still fails EACCES. A real create/open is
+        // the only proof that can be trusted here.
         if isDirectory(st.st_mode) {
-            let fd = open(clean, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            let probe = clean + "/.applex-wprobe-" + UUID().uuidString
+            let fd = open(probe, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
             guard fd >= 0 else { return false }
-            defer { close(fd) }
-            return faccessat(fd, ".", W_OK, 0) == 0
+            close(fd)
+            _ = unlink(probe)
+            return true
         }
-        return access(clean, W_OK) == 0
+        let fd = open(clean, O_WRONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
     }
 
     static func exists(_ path: String) -> Bool {
@@ -118,10 +126,17 @@ enum SandboxFS {
         // refused open, which means the token does not cover this parent, has
         // to pay for one.
         var fd = open(clean, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
-        if fd < 0, errno == EACCES {
-            let handle = SandboxAccess.grant(parent)
-            if handle >= 0 { SandboxAccess.release(handle) }
-            fd = open(clean, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
+        var grant: Int64 = -1
+        if fd < 0, errno == EACCES || errno == EPERM {
+            // Hold the token until open returns; releasing before the syscall
+            // revokes the very access being requested.
+            grant = SandboxAccess.grant(parent)
+            if grant >= 0 {
+                fd = open(clean, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
+            }
+        }
+        defer {
+            if grant >= 0 { SandboxAccess.release(grant) }
         }
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -153,10 +168,14 @@ enum SandboxFS {
         let parent = (clean as NSString).deletingLastPathComponent
         guard createDirectory(parent) else { return false }
 
-        func attempt(granted: Bool) -> Bool {
+        func attempt(granted: Bool) -> Int32 {
+            var grant: Int64 = -1
             if granted {
-                let handle = SandboxAccess.grant(parent)
-                if handle >= 0 { SandboxAccess.release(handle) }
+                grant = SandboxAccess.grant(parent)
+                guard grant >= 0 else { return errno == 0 ? EPERM : errno }
+            }
+            defer {
+                if grant >= 0 { SandboxAccess.release(grant) }
             }
             let staging = parent + "/.applex-patch-" + UUID().uuidString
             var mode: mode_t = 0o644
@@ -166,8 +185,8 @@ enum SandboxFS {
             }
 
             let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
-            guard fd >= 0 else { return false }
-
+            guard fd >= 0 else { return errno }
+            var failure: Int32 = 0
             let ok: Bool = data.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return data.isEmpty }
                 var offset = 0
@@ -178,23 +197,30 @@ enum SandboxFS {
                 }
                 return true
             }
-            guard ok else {
+            if !ok {
+                failure = errno == 0 ? EIO : errno
                 close(fd)
                 _ = remove(staging)
-                return false
+                return failure
             }
             _ = fsync(fd)
             close(fd)
 
             guard rename(staging, clean) == 0 else {
+                failure = errno == 0 ? EIO : errno
                 _ = remove(staging)
-                return false
+                return failure
             }
-            return true
+            return 0
         }
 
-        if attempt(granted: false) { return true }
-        return attempt(granted: true)
+        var code = attempt(granted: false)
+        if code == 0 { return true }
+        NSLog("[applex] replace sin token path=%@ errno=%d", clean, code)
+        code = attempt(granted: true)
+        if code == 0 { return true }
+        NSLog("[applex] replace con token path=%@ errno=%d", clean, code)
+        return false
     }
 
     /// Creates the exact path first, then falls back to the mkdirat walk only
@@ -253,7 +279,15 @@ enum SandboxFS {
     static func remove(_ path: String) -> Bool {
         let clean = normalised(path)
         let parent = (clean as NSString).deletingLastPathComponent
-        _ = SandboxAccess.grant(parent)
+        if unlink(clean) == 0 { return true }
+        if errno == ENOENT { return true }
+        var grant: Int64 = -1
+        if errno == EACCES || errno == EPERM {
+            grant = SandboxAccess.grant(parent)
+        }
+        defer {
+            if grant >= 0 { SandboxAccess.release(grant) }
+        }
         if unlink(clean) == 0 { return true }
         return rmdir(clean) == 0
     }

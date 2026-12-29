@@ -54,7 +54,7 @@ enum SandboxAccess {
     private static var promoted = false
 
     private static func remember(_ handle: Int64, _ backend: SandboxBackend) {
-        guard handle > 0 else { return }
+        guard handle >= 0 else { return }
         handleLock.lock()
         handleBackend[handle] = backend
         handleLock.unlock()
@@ -423,7 +423,7 @@ enum SandboxAccess {
     }
 
     static func release(_ handle: Int64) {
-        guard handle > 0 else { return }
+        guard handle >= 0 else { return }
         handleLock.lock()
         let issuer = handleBackend.removeValue(forKey: handle) ?? backend
         handleLock.unlock()
