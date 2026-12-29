@@ -24,7 +24,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            PlexusBackground()
+            Theme.base.ignoresSafeArea()
 
             if state.introPending {
                 IntroStage { state.introPending = false }
@@ -197,7 +197,7 @@ struct SheetHost: View {
 
     var body: some View {
         ZStack {
-            PlexusBackground(intensity: 0.5)
+            Theme.base.ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
                     Text(screen.title.uppercased())

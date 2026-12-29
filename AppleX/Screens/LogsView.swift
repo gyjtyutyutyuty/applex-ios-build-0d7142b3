@@ -13,7 +13,7 @@ struct LogsView: View {
 
     var body: some View {
         ZStack {
-            PlexusBackground(intensity: 0.45)
+            Theme.base.ignoresSafeArea()
             ScreenScroll(topPadding: 8) {
                 header
                 filterRow
