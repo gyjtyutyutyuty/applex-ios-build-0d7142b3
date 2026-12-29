@@ -579,6 +579,10 @@ static const uint64_t kWQFlagCandidates[] = {
     0x0000004000000000ULL,
     0x0000001000000000ULL,
     0x0000000000000000ULL,
+    // bit 39 + bit 32: include-path result and read-write extension. This is
+    // the pair the iOS 26.x class-7 symlink write-up uses; older 26 builds
+    // accepted 1<<35 (type 1) instead, so both stay in the walk.
+    0x0000008100000000ULL,
 };
 static const int kWQFlagCandidateCount =
     (int)(sizeof(kWQFlagCandidates) / sizeof(kWQFlagCandidates[0]));

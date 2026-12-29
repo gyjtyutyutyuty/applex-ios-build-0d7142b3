@@ -194,6 +194,22 @@ enum SandboxAccess {
                 release(handle)
                 return true
             }
+            // 26.6.2 patched the class-13 part-domain traversal: the daemon
+            // answers every such query with no result. The class-7 symlink
+            // grant (worse_query) still works on the same build, but its query
+            // runs against the app's own group container, so prove that one.
+            if WorseQueryEscape.available,
+               let group = appGroup,
+               let groupURL = FileManager.default.containerURL(
+                 forSecurityApplicationGroupIdentifier: group
+               ) {
+                _ = WorseQueryEscape.recover()
+                let groupHandle = grant(groupURL.path)
+                if groupHandle >= 0 {
+                    release(groupHandle)
+                    return true
+                }
+            }
             return false
         case .worseQuery:
             prepareOnce()
@@ -258,16 +274,29 @@ enum SandboxAccess {
             )
         case .badQuery:
             let handle = grant("/var/mobile/Containers/Data/Application")
-            let ok = handle >= 0
+            var ok = handle >= 0
             if ok { release(handle) }
+            var detail = ok
+                ? "bad_query activo · concesión sobre Data/Application"
+                : "bad_query rechazó la concesión."
+            if !ok, WorseQueryEscape.available,
+               let group = appGroup,
+               let groupURL = FileManager.default.containerURL(
+                 forSecurityApplicationGroupIdentifier: group
+               ) {
+                let groupHandle = grant(groupURL.path)
+                if groupHandle >= 0 {
+                    release(groupHandle)
+                    ok = true
+                    detail = "worse_query activo · App Group concedido · \(group)"
+                } else {
+                    detail = "bad_query rechazó Data/Application · worse_query rechazó el App Group \(group)"
+                }
+            } else if !ok {
+                detail = "bad_query rechazó la concesión · sin App Group en la firma para worse_query"
+            }
             cache(ok)
-            return ProbeReport(
-                backend: backend,
-                available: ok,
-                detail: ok
-                    ? "bad_query activo · concesión sobre Data/Application"
-                    : "bad_query rechazó la concesión."
-            )
+            return ProbeReport(backend: backend, available: ok, detail: detail)
         case .worseQuery:
             guard let group = appGroup,
                   let groupURL = FileManager.default.containerURL(
@@ -359,7 +388,7 @@ enum SandboxAccess {
             // fallback state: a refused root grant must not make later
             // per-container grants skip the chain that actually works.
             if promoted, WorseQueryEscape.available {
-                let alt = clean.withCString { worse_query_grant($0) }
+                let alt = clean.withCString { worse_query_grant_ex($0, 1) }
                 if alt >= 0 {
                     remember(alt, .worseQuery)
                     return alt
@@ -373,17 +402,26 @@ enum SandboxAccess {
                 remember(handle, .badQuery)
                 return handle
             }
-            // 26.x can refuse a container that the group query still grants.
-            // TryStore stops worse_query at 26.7, but the primitive is the
-            // same container query the device already runs on 27, and the
-            // signing profile carries the App Group. One attempt, healed after.
+            // iOS 26.6.2 closed the class-13 traversal that bad_query used, but
+            // the App Group symlink grant (worse_query) still runs on the same
+            // build when the signature carries an App Group. The caller needs
+            // write access, so ask the C side for a write-verified token: a
+            // read-only token passes the read probe and then fails every
+            // replace with "escritura rechazada".
             let reason = bad_query_last_error().map { String(cString: $0) } ?? ""
             Diagnostics.log(
                 .sandbox,
                 "bad_query rechazó \(clean) · \(reason.isEmpty ? "sin detalle" : reason)"
             )
-            guard WorseQueryEscape.available else { return handle }
-            let alt = clean.withCString { worse_query_grant($0) }
+            guard WorseQueryEscape.available else {
+                Diagnostics.log(.sandbox, "worse_query no disponible · sin App Group en la firma")
+                return handle
+            }
+            var alt = clean.withCString { worse_query_grant_ex($0, 1) }
+            if alt == -5 {
+                _ = WorseQueryEscape.recover()
+                alt = clean.withCString { worse_query_grant_ex($0, 1) }
+            }
             if alt >= 0 {
                 promoted = true
                 remember(alt, .worseQuery)
@@ -393,6 +431,7 @@ enum SandboxAccess {
                 )
                 return alt
             }
+            Diagnostics.log(.sandbox, "worse_query también rechazó \(clean) · código \(alt)")
             _ = WorseQueryEscape.recover()
             return handle
         case .worseQuery:

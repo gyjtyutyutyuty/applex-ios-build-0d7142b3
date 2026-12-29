@@ -298,7 +298,7 @@ enum PatchActivationStore {
 
             Diagnostics.log(
                 .sandbox,
-                "\(SandboxAccess.backend.title) activo en \(elapsed(escapeStart)) ms · ready=\(ready)"
+                "\(SandboxAccess.backend.title) activo en \(elapsed(escapeStart)) ms · ready=\(ready) · grupo=\(WorseQueryEscape.appGroup ?? "ninguno")"
             )
             let bundles = PatchTargets.bundles(for: patch)
             let installStart = DispatchTime.now().uptimeNanoseconds
