@@ -391,6 +391,7 @@ enum SandboxAccess {
                 let alt = clean.withCString { worse_query_grant_ex($0, 1) }
                 if alt >= 0 {
                     remember(alt, .worseQuery)
+                    Diagnostics.log(.sandbox, "worse_query concedió \(clean) · handle \(alt)")
                     return alt
                 }
             }
@@ -399,6 +400,29 @@ enum SandboxAccess {
                 bad_query(pointer.baseAddress, true, nil, false)
             }
             if handle >= 0 {
+                let writable = SandboxFS.isWritable(clean)
+                Diagnostics.log(
+                    .sandbox,
+                    "bad_query concedió \(clean) · handle \(handle) · escritura=\(writable ? "sí" : "no")"
+                )
+                if writable || !WorseQueryEscape.available {
+                    remember(handle, .badQuery)
+                    return handle
+                }
+                // A read-only token passes every read and then dies on the
+                // replace. Spend the worse_query query for a write token before
+                // settling for it.
+                let alt = clean.withCString { worse_query_grant_ex($0, 1) }
+                if alt >= 0 {
+                    bad_query_release(handle)
+                    promoted = true
+                    remember(alt, .worseQuery)
+                    Diagnostics.log(
+                        .sandbox,
+                        "bad_query concedió solo lectura \(clean) · worse_query concedió · se usa worse_query"
+                    )
+                    return alt
+                }
                 remember(handle, .badQuery)
                 return handle
             }
@@ -446,6 +470,7 @@ enum SandboxAccess {
             }
             if handle >= 0 {
                 remember(handle, .worseQuery)
+                Diagnostics.log(.sandbox, "worse_query concedió \(clean) · handle \(handle)")
                 return handle
             }
             // iOS 27.0 refuses the per-container query while the container
@@ -460,6 +485,7 @@ enum SandboxAccess {
                     Diagnostics.log(.sandbox, "worse_query: el padre \(parent) cubre \(clean)")
                     return alt
                 }
+                Diagnostics.log(.sandbox, "worse_query: el padre \(parent) no cubre \(clean)")
                 worse_query_release(alt)
             }
             Diagnostics.log(.sandbox, "worse_query rechazó \(clean) · código \(handle)")

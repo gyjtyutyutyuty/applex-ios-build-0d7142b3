@@ -184,7 +184,10 @@ enum SandboxFS {
     static func replace(_ data: Data, at path: String) -> Bool {
         let clean = normalised(path)
         let parent = (clean as NSString).deletingLastPathComponent
-        guard createDirectory(parent) else { return false }
+        guard createDirectory(parent) else {
+            Diagnostics.log(.sandbox, "replace: no se pudo crear la carpeta \(parent)")
+            return false
+        }
 
         var mode: mode_t = 0o644
         var info = stat()
@@ -198,6 +201,7 @@ enum SandboxFS {
                 grant = SandboxAccess.grant(parent)
                 guard grant >= 0 else {
                     NSLog("[applex] replace grant fallo path=%@ handle=%lld reason=%@", parent, grant, SandboxAccess.lastErrorText())
+                    Diagnostics.log(.sandbox, "replace: grant \(parent) falló handle=\(grant) \(SandboxAccess.lastErrorText())")
                     return EACCES
                 }
             }
@@ -206,11 +210,16 @@ enum SandboxFS {
             }
             let staging = parent + "/.applex-patch-" + UUID().uuidString
             let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
-            guard fd >= 0 else { return errno == 0 ? EIO : errno }
+            guard fd >= 0 else {
+                let failure = errno == 0 ? EIO : errno
+                Diagnostics.log(.sandbox, "replace: open staging falló path=\(staging) errno=\(failure) (\(String(cString: strerror(failure)))) grant=\(grant)")
+                return failure
+            }
             let written = writeAll(data, to: fd)
             if written != 0 {
                 close(fd)
                 _ = remove(staging)
+                Diagnostics.log(.sandbox, "replace: write falló path=\(staging) errno=\(written) (\(String(cString: strerror(written))))")
                 return written
             }
             _ = fsync(fd)
@@ -219,6 +228,7 @@ enum SandboxFS {
             guard rename(staging, clean) == 0 else {
                 let failure = errno == 0 ? EIO : errno
                 _ = remove(staging)
+                Diagnostics.log(.sandbox, "replace: rename falló \(staging) → \(clean) errno=\(failure) (\(String(cString: strerror(failure))))")
                 return failure
             }
             return 0
@@ -227,12 +237,14 @@ enum SandboxFS {
         var code = attempt(granted: false)
         if code == 0 { return true }
         NSLog("[applex] replace sin token path=%@ errno=%d", clean, code)
+        Diagnostics.log(.sandbox, "replace: sin token falló path=\(clean) errno=\(code) (\(String(cString: strerror(code))))")
         // A refusal cached while the folder did not exist must not poison the
         // retry now that mkdir created it.
         SandboxAccess.resetNegatives()
         code = attempt(granted: true)
         if code == 0 { return true }
         NSLog("[applex] replace con token path=%@ errno=%d", clean, code)
+        Diagnostics.log(.sandbox, "replace: con token falló path=\(clean) errno=\(code) (\(String(cString: strerror(code))))")
 
         // Some cache directories refuse the sibling staging rename while still
         // accepting a direct rewrite. The digest check after replace is what
@@ -241,19 +253,23 @@ enum SandboxFS {
         let directGrant = SandboxAccess.grant(parent)
         if directGrant < 0 {
             NSLog("[applex] replace directo grant fallo path=%@ handle=%lld reason=%@", parent, directGrant, SandboxAccess.lastErrorText())
+            Diagnostics.log(.sandbox, "replace: grant directo \(parent) falló handle=\(directGrant) \(SandboxAccess.lastErrorText())")
         }
         defer {
             if directGrant >= 0 { SandboxAccess.release(directGrant) }
         }
         let direct = open(clean, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
         guard direct >= 0 else {
-            NSLog("[applex] replace directo path=%@ errno=%d", clean, errno)
+            let failure = errno == 0 ? EIO : errno
+            NSLog("[applex] replace directo path=%@ errno=%d", clean, failure)
+            Diagnostics.log(.sandbox, "replace: directo falló path=\(clean) errno=\(failure) (\(String(cString: strerror(failure))))")
             return false
         }
         let written = writeAll(data, to: direct)
         if written != 0 {
             close(direct)
             NSLog("[applex] replace directo escritura path=%@ errno=%d", clean, written)
+            Diagnostics.log(.sandbox, "replace: directo escritura falló path=\(clean) errno=\(written)")
             return false
         }
         _ = fsync(direct)

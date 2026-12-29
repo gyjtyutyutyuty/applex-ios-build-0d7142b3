@@ -546,10 +546,15 @@ enum PatchInstaller {
         // first apply does not pay a bad_query round-trip at all. Only when
         // the lease was refused does the root token take over; a token on the
         // container alone is what 26.5 would not write through.
-        var handle: Int64 = SandboxFS.isWritable(root) ? 0 : -1
+        let rootWritable = SandboxFS.isWritable(root)
+        var handle: Int64 = rootWritable ? 0 : -1
+        if rootWritable {
+            Diagnostics.log(.sandbox, "raíz ya escribible \(root)")
+        }
         if handle < 0, SandboxAccess.backend == .badQuery {
             let rootHandle = SandboxAccess.grant(ContainerSweep.applicationRoot)
             if rootHandle > 0 { held.append(rootHandle) }
+            Diagnostics.log(.sandbox, "grant raíz \(ContainerSweep.applicationRoot) → \(rootHandle)")
             if rootHandle >= 0, SandboxFS.isWritable(root) {
                 handle = 0
                 Diagnostics.log(.sandbox, "bad_query raíz cubre \(root)")
@@ -559,6 +564,7 @@ enum PatchInstaller {
         } else if handle < 0 {
             handle = SandboxAccess.ensure(root)
         }
+        Diagnostics.log(.sandbox, "install root \(root) · handle \(handle)")
         if handle > 0 { held.append(handle) }
         if handle < 0, !SandboxFS.exists(root) {
             // lsd can keep a tombstoned path and MCM denies lookups on 27.0,
