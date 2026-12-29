@@ -302,8 +302,14 @@ enum PatchInstaller {
                 continue
             }
 
+            // Keep the parent token alive for the rest of the apply. It covers
+            // the whole subtree, including the folder mkdir is about to create;
+            // releasing it before the child exists was what forced a fresh
+            // grant on a folder the daemon had not indexed yet (HOLO BLUE).
+            SandboxAccess.resetNegatives()
             let parentHandle = SandboxAccess.grant(current)
             let parentReason = parentHandle < 0 ? SandboxAccess.lastErrorText() : ""
+            if parentHandle > 0 { held.append(parentHandle) }
 
             var made = false
             var mkErrno: Int32 = 0
@@ -317,7 +323,6 @@ enum PatchInstaller {
                     made = true
                 }
             }
-            if parentHandle > 0 { SandboxAccess.release(parentHandle) }
             guard made else {
                 let detail = "mkdir \(level) errno=\(mkErrno) (\(String(cString: strerror(mkErrno)))) grant=\(parentHandle) \(parentReason)"
                 NSLog("[applex] mkdir fallo path=%@ errno=%d (%@) grant=%lld reason=%@", level, mkErrno, String(cString: strerror(mkErrno)), parentHandle, parentReason)
@@ -327,22 +332,22 @@ enum PatchInstaller {
             current = level
         }
 
-        // The final directory is what staging is created in; hold its token
-        // across replace just like TryStore's PatchTransaction does. If the
-        // path is already writable through a token taken earlier, a refused
-        // new grant is not fatal.
+        // The final directory is what staging is created in. A token taken on
+        // the ancestor already covers it; the direct grant is only a bonus for
+        // backends that scope a token to the exact folder. A refusal here is
+        // logged, not fatal: replace retries with a held parent token itself.
         if SandboxFS.isWritable(path) {
             NSLog("[applex] carpeta final ya escribible path=%@", path)
             return nil
         }
+        SandboxAccess.resetNegatives()
         let finalHandle = SandboxAccess.grant(path)
-        if finalHandle > 0 { held.append(finalHandle) }
-        if finalHandle < 0 {
-            let reason = SandboxAccess.lastErrorText()
-            NSLog("[applex] grant carpeta final fallo path=%@ handle=%lld reason=%@", path, finalHandle, reason)
-            return "grant \(path) rechazado (\(finalHandle)): \(reason)"
+        if finalHandle > 0 {
+            held.append(finalHandle)
+            NSLog("[applex] grant carpeta final path=%@ handle=%lld", path, finalHandle)
+        } else {
+            NSLog("[applex] grant carpeta final fallo path=%@ handle=%lld reason=%@", path, finalHandle, SandboxAccess.lastErrorText())
         }
-        NSLog("[applex] grant carpeta final path=%@ handle=%lld", path, finalHandle)
         return nil
     }
 

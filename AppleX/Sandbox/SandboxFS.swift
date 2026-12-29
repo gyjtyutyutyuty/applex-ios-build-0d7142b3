@@ -227,6 +227,9 @@ enum SandboxFS {
         var code = attempt(granted: false)
         if code == 0 { return true }
         NSLog("[applex] replace sin token path=%@ errno=%d", clean, code)
+        // A refusal cached while the folder did not exist must not poison the
+        // retry now that mkdir created it.
+        SandboxAccess.resetNegatives()
         code = attempt(granted: true)
         if code == 0 { return true }
         NSLog("[applex] replace con token path=%@ errno=%d", clean, code)
@@ -234,6 +237,7 @@ enum SandboxFS {
         // Some cache directories refuse the sibling staging rename while still
         // accepting a direct rewrite. The digest check after replace is what
         // proves the file, so losing atomicity here beats refusing the patch.
+        SandboxAccess.resetNegatives()
         let directGrant = SandboxAccess.grant(parent)
         if directGrant < 0 {
             NSLog("[applex] replace directo grant fallo path=%@ handle=%lld reason=%@", parent, directGrant, SandboxAccess.lastErrorText())
