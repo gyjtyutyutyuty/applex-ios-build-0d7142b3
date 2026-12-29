@@ -306,26 +306,44 @@ enum SandboxAccess {
 
     // MARK: - Grants
 
+    static func resetNegatives() {
+        negativesLock.lock()
+        negatives.removeAll()
+        negativesLock.unlock()
+    }
+
+    static func lastErrorText() -> String {
+        bad_query_last_error().map { String(cString: $0) } ?? ""
+    }
+
     @discardableResult
     static func grant(_ path: String) -> Int64 {
         guard !isSimulator else { return -1 }
         let clean = normalised(path)
         guard !clean.isEmpty else { return -1 }
 
+        // A refusal for a path that did not exist is not a refusal of that
+        // path: applying a package creates those folders and then asks again.
+        // Only cache when the kernel can see the target right now.
+        var st = stat()
+        let exists = lstat(clean, &st) == 0
+
         // A refused grant can cost a minute inside containermanagerd. One
         // package failing is enough; the other seven should not pay it again.
-        negativesLock.lock()
-        if let cached = negatives[clean], Date().timeIntervalSince(cached.at) < negativeTTL {
+        if exists {
+            negativesLock.lock()
+            if let cached = negatives[clean], Date().timeIntervalSince(cached.at) < negativeTTL {
+                negativesLock.unlock()
+                return cached.code
+            }
             negativesLock.unlock()
-            return cached.code
         }
-        negativesLock.unlock()
 
         let result = grantUncached(clean)
         negativesLock.lock()
-        if result < 0 {
+        if result < 0, exists {
             negatives[clean] = (result, Date())
-        } else {
+        } else if result >= 0 || !exists {
             negatives.removeValue(forKey: clean)
         }
         negativesLock.unlock()

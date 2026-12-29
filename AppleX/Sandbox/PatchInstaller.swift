@@ -265,6 +265,87 @@ enum PatchInstaller {
         path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
     }
 
+    private static func relativeChain(from base: String, to path: String) -> [String] {
+        let cleanBase = normalisedForGrant(base)
+        let cleanPath = normalisedForGrant(path)
+        if cleanPath == cleanBase { return [] }
+        guard cleanPath.hasPrefix(cleanBase + "/") else { return [cleanPath] }
+        var current = cleanBase
+        var chain: [String] = []
+        for part in cleanPath.dropFirst(cleanBase.count + 1).split(separator: "/") {
+            current += "/" + String(part)
+            chain.append(current)
+        }
+        return chain
+    }
+
+    /// Creates every missing folder between the container root and `path`,
+    /// one level at a time. A token covers the directory it names; a folder
+    /// created after the token was issued needs its own parent grant. HOLO
+    /// BLUE's Optional/ios/gameassetbundles is the first package in the
+    /// catalog that needs this.
+    private static func prepareDirectory(
+        _ path: String,
+        base: String,
+        held: inout [Int64]
+    ) -> String? {
+        let chain = relativeChain(from: base, to: path)
+        var current = normalisedForGrant(base)
+
+        for level in chain {
+            var st = stat()
+            if lstat(level, &st) == 0 {
+                guard (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+                    return "\(level) existe y no es carpeta"
+                }
+                current = level
+                continue
+            }
+
+            let parentHandle = SandboxAccess.grant(current)
+            let parentReason = parentHandle < 0 ? SandboxAccess.lastErrorText() : ""
+
+            var made = false
+            var mkErrno: Int32 = 0
+            if mkdir(level, 0o755) == 0 {
+                made = true
+            } else {
+                mkErrno = errno
+                if mkErrno == EEXIST {
+                    made = true
+                } else if SandboxFS.createDirectory(level) {
+                    made = true
+                }
+            }
+            if parentHandle > 0 { SandboxAccess.release(parentHandle) }
+            guard made else {
+                let detail = "mkdir \(level) errno=\(mkErrno) (\(String(cString: strerror(mkErrno)))) grant=\(parentHandle) \(parentReason)"
+                NSLog("[applex] mkdir fallo path=%@ errno=%d (%@) grant=%lld reason=%@", level, mkErrno, String(cString: strerror(mkErrno)), parentHandle, parentReason)
+                return detail
+            }
+            NSLog("[applex] mkdir ok path=%@ grant=%lld", level, parentHandle)
+            current = level
+        }
+
+        // The final directory is what staging is created in; hold its token
+        // across replace just like TryStore's PatchTransaction does. If the
+        // path is already writable through a token taken earlier, a refused
+        // new grant is not fatal.
+        if SandboxFS.isWritable(path) {
+            NSLog("[applex] carpeta final ya escribible path=%@", path)
+            return nil
+        }
+        let finalHandle = SandboxAccess.grant(path)
+        if finalHandle > 0 { held.append(finalHandle) }
+        if finalHandle < 0 {
+            let reason = SandboxAccess.lastErrorText()
+            NSLog("[applex] grant carpeta final fallo path=%@ handle=%lld reason=%@", path, finalHandle, reason)
+            return "grant \(path) rechazado (\(finalHandle)): \(reason)"
+        }
+        NSLog("[applex] grant carpeta final path=%@ handle=%lld", path, finalHandle)
+        return nil
+    }
+
     private static func scanContainers(for bundleID: String) -> String? {
         // 3105 does exactly this once the escape is active: one traversal
         // grant on the parent, then every identity plist read directly. No
@@ -392,6 +473,7 @@ enum PatchInstaller {
         guard case .granted = grant else {
             return .failure(.noLicense(grant.reason))
         }
+        SandboxAccess.resetNegatives()
 
         let decoded: PatchPayload.Decoded
         do {
@@ -513,11 +595,9 @@ enum PatchInstaller {
                 return .failure(.noContainer(directory.bundleID))
             }
             let target = (base as NSString).appendingPathComponent(directory.relativePath)
-            let parent = (target as NSString).deletingLastPathComponent
-            _ = grantAncestor(of: parent, into: &held)
-            guard SandboxFS.createDirectory(target) else {
+            if let failure = prepareDirectory(target, base: base, held: &held) {
                 rollback(manifest, folder: folder)
-                return .failure(.write(target, "no se pudo crear la carpeta: \(String(cString: strerror(errno)))"))
+                return .failure(.write(target, "no se pudo crear la carpeta: \(failure)"))
             }
             createdDirectories.append(target)
         }
@@ -532,21 +612,12 @@ enum PatchInstaller {
             let target = (base as NSString).appendingPathComponent(rule.relativePath)
             let parent = (target as NSString).deletingLastPathComponent
             // The write stages a sibling and renames it over the target, so the
-            // token has to cover the directory. A grant on the file alone would
-            // let the rename fail after a successful backup.
-            _ = grantAncestor(of: parent, into: &held)
-
-            guard SandboxFS.createDirectory(parent) else {
+            // token has to cover the directory. Grant each new level from the
+            // container root down, then keep the final parent grant alive for
+            // staging and rename.
+            if let failure = prepareDirectory(parent, base: base, held: &held) {
                 rollback(manifest, folder: folder)
-                return .failure(.write(parent, "no se pudo crear la carpeta: \(String(cString: strerror(errno)))"))
-            }
-            // A token issued for an ancestor before the folder existed does not
-            // always cover a directory the install just created (HOLO BLUE's
-            // Optional/ios/gameassetbundles). Grant the folder itself and keep
-            // it alive for the staging and rename below.
-            if !SandboxFS.isWritable(parent) {
-                let parentHandle = SandboxAccess.grant(parent)
-                if parentHandle > 0 { held.append(parentHandle) }
+                return .failure(.write(parent, "no se pudo crear la carpeta: \(failure)"))
             }
 
             let existed = SandboxFS.exists(target)
@@ -642,6 +713,7 @@ enum PatchInstaller {
             return .failure(.noBackup(packageID))
         }
 
+        SandboxAccess.resetNegatives()
         var restored = 0
         var held: [Int64] = []
         defer {

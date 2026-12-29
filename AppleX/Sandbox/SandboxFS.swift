@@ -196,7 +196,10 @@ enum SandboxFS {
             var grant: Int64 = -1
             if granted {
                 grant = SandboxAccess.grant(parent)
-                guard grant >= 0 else { return errno == 0 ? EPERM : errno }
+                guard grant >= 0 else {
+                    NSLog("[applex] replace grant fallo path=%@ handle=%lld reason=%@", parent, grant, SandboxAccess.lastErrorText())
+                    return EACCES
+                }
             }
             defer {
                 if grant >= 0 { SandboxAccess.release(grant) }
@@ -232,6 +235,9 @@ enum SandboxFS {
         // accepting a direct rewrite. The digest check after replace is what
         // proves the file, so losing atomicity here beats refusing the patch.
         let directGrant = SandboxAccess.grant(parent)
+        if directGrant < 0 {
+            NSLog("[applex] replace directo grant fallo path=%@ handle=%lld reason=%@", parent, directGrant, SandboxAccess.lastErrorText())
+        }
         defer {
             if directGrant >= 0 { SandboxAccess.release(directGrant) }
         }
@@ -266,63 +272,63 @@ enum SandboxFS {
         // 26.5 return "no se pudo crear la carpeta" on folders that already
         // exist. Try the exact path first and treat EEXIST as success.
         if mkdir(clean, 0o755) == 0 { return true }
-        if errno == EEXIST {
-            return lstat(clean, &st) == 0 ? isDirectory(st.st_mode) : true
-        }
+        if errno == EEXIST { return true }
 
         let parent = (clean as NSString).deletingLastPathComponent
         guard parent != clean, !parent.isEmpty else { return false }
 
-        // The ancestor token can be read-only for a path that did not exist
-        // when it was issued. Hold a parent grant across the mkdir when the
-        // plain call was refused.
-        var grant: Int64 = -1
-        defer {
-            if grant >= 0 { SandboxAccess.release(grant) }
-        }
-        if errno == EACCES || errno == EPERM {
-            grant = SandboxAccess.grant(parent)
-            if grant >= 0 {
-                if mkdir(clean, 0o755) == 0 { return true }
-                if errno == EEXIST { return true }
-            }
-        }
-
+        // Create the parent before asking for a grant. Asking the daemon for
+        // a folder that does not exist yet refused it and cached that refusal
+        // for 45 seconds, poisoning every later grant for the same path.
         guard createDirectory(parent) else { return false }
-        if mkdir(clean, 0o755) == 0 { return true }
-        if errno == EEXIST { return true }
-        if grant < 0, errno == EACCES || errno == EPERM {
-            grant = SandboxAccess.grant(parent)
-            if grant >= 0 {
-                if mkdir(clean, 0o755) == 0 { return true }
-                if errno == EEXIST { return true }
-            }
+
+        let parentGrant = SandboxAccess.grant(parent)
+        defer {
+            if parentGrant >= 0 { SandboxAccess.release(parentGrant) }
         }
+        if mkdir(clean, 0o755) == 0 { return true }
+        let mkdirErrno = errno
+        if mkdirErrno == EEXIST { return true }
 
         // Last resort: the mkdirat walk, for the cases where the grant only
         // covers `/` traversal.
         var fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        for part in clean.split(separator: "/").map(String.init) {
-            var child = part.withCString {
-                openat(fd, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-            }
-            if child < 0 {
-                let made = part.withCString { mkdirat(fd, $0, 0o755) }
-                if made != 0 && errno != EEXIST {
-                    close(fd)
-                    return false
-                }
-                child = part.withCString {
+        if fd >= 0 {
+            var ok = true
+            for part in clean.split(separator: "/").map(String.init) {
+                var child = part.withCString {
                     openat(fd, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
                 }
+                if child < 0 {
+                    let made = part.withCString { mkdirat(fd, $0, 0o755) }
+                    if made != 0 && errno != EEXIST {
+                        ok = false
+                        break
+                    }
+                    child = part.withCString {
+                        openat(fd, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                    }
+                }
+                close(fd)
+                if child < 0 {
+                    ok = false
+                    fd = -1
+                    break
+                }
+                fd = child
             }
-            close(fd)
-            guard child >= 0 else { return false }
-            fd = child
+            if fd >= 0 { close(fd) }
+            if ok { return true }
         }
-        close(fd)
-        return true
+        NSLog(
+            "[applex] mkdir fallo path=%@ errno=%d (%@) grant=%lld reason=%@",
+            clean,
+            mkdirErrno,
+            String(cString: strerror(mkdirErrno)),
+            parentGrant,
+            SandboxAccess.lastErrorText()
+        )
+        return false
     }
 
     @discardableResult
