@@ -116,6 +116,24 @@ enum SandboxFS {
         return clonefile(src, dst, 0) == 0
     }
 
+    /// Writes every byte, returning 0 on success or the errno that stopped it.
+    private static func writeAll(_ data: Data, to fd: Int32) -> Int32 {
+        guard !data.isEmpty else { return 0 }
+        let result: Int32 = data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return EIO }
+            var offset = 0
+            while offset < raw.count {
+                let wrote = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                if wrote <= 0 {
+                    return errno == 0 ? EIO : errno
+                }
+                offset += wrote
+            }
+            return 0
+        }
+        return result
+    }
+
     static func write(_ data: Data, to path: String) -> Bool {
         let clean = normalised(path)
         let parent = (clean as NSString).deletingLastPathComponent
@@ -168,6 +186,12 @@ enum SandboxFS {
         let parent = (clean as NSString).deletingLastPathComponent
         guard createDirectory(parent) else { return false }
 
+        var mode: mode_t = 0o644
+        var info = stat()
+        if lstat(clean, &info) == 0 {
+            mode = info.st_mode & 0o7777
+        }
+
         func attempt(granted: Bool) -> Int32 {
             var grant: Int64 = -1
             if granted {
@@ -178,36 +202,19 @@ enum SandboxFS {
                 if grant >= 0 { SandboxAccess.release(grant) }
             }
             let staging = parent + "/.applex-patch-" + UUID().uuidString
-            var mode: mode_t = 0o644
-            var info = stat()
-            if lstat(clean, &info) == 0 {
-                mode = info.st_mode & 0o7777
-            }
-
             let fd = open(staging, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
-            guard fd >= 0 else { return errno }
-            var failure: Int32 = 0
-            let ok: Bool = data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return data.isEmpty }
-                var offset = 0
-                while offset < raw.count {
-                    let wrote = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
-                    if wrote <= 0 { return false }
-                    offset += wrote
-                }
-                return true
-            }
-            if !ok {
-                failure = errno == 0 ? EIO : errno
+            guard fd >= 0 else { return errno == 0 ? EIO : errno }
+            let written = writeAll(data, to: fd)
+            if written != 0 {
                 close(fd)
                 _ = remove(staging)
-                return failure
+                return written
             }
             _ = fsync(fd)
             close(fd)
 
             guard rename(staging, clean) == 0 else {
-                failure = errno == 0 ? EIO : errno
+                let failure = errno == 0 ? EIO : errno
                 _ = remove(staging)
                 return failure
             }
@@ -220,7 +227,28 @@ enum SandboxFS {
         code = attempt(granted: true)
         if code == 0 { return true }
         NSLog("[applex] replace con token path=%@ errno=%d", clean, code)
-        return false
+
+        // Some cache directories refuse the sibling staging rename while still
+        // accepting a direct rewrite. The digest check after replace is what
+        // proves the file, so losing atomicity here beats refusing the patch.
+        let directGrant = SandboxAccess.grant(parent)
+        defer {
+            if directGrant >= 0 { SandboxAccess.release(directGrant) }
+        }
+        let direct = open(clean, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode)
+        guard direct >= 0 else {
+            NSLog("[applex] replace directo path=%@ errno=%d", clean, errno)
+            return false
+        }
+        let written = writeAll(data, to: direct)
+        if written != 0 {
+            close(direct)
+            NSLog("[applex] replace directo escritura path=%@ errno=%d", clean, written)
+            return false
+        }
+        _ = fsync(direct)
+        close(direct)
+        return true
     }
 
     /// Creates the exact path first, then falls back to the mkdirat walk only
@@ -243,9 +271,32 @@ enum SandboxFS {
         }
 
         let parent = (clean as NSString).deletingLastPathComponent
-        if parent != clean, !parent.isEmpty, createDirectory(parent) {
-            if mkdir(clean, 0o755) == 0 { return true }
-            if errno == EEXIST { return true }
+        guard parent != clean, !parent.isEmpty else { return false }
+
+        // The ancestor token can be read-only for a path that did not exist
+        // when it was issued. Hold a parent grant across the mkdir when the
+        // plain call was refused.
+        var grant: Int64 = -1
+        defer {
+            if grant >= 0 { SandboxAccess.release(grant) }
+        }
+        if errno == EACCES || errno == EPERM {
+            grant = SandboxAccess.grant(parent)
+            if grant >= 0 {
+                if mkdir(clean, 0o755) == 0 { return true }
+                if errno == EEXIST { return true }
+            }
+        }
+
+        guard createDirectory(parent) else { return false }
+        if mkdir(clean, 0o755) == 0 { return true }
+        if errno == EEXIST { return true }
+        if grant < 0, errno == EACCES || errno == EPERM {
+            grant = SandboxAccess.grant(parent)
+            if grant >= 0 {
+                if mkdir(clean, 0o755) == 0 { return true }
+                if errno == EEXIST { return true }
+            }
         }
 
         // Last resort: the mkdirat walk, for the cases where the grant only
@@ -273,7 +324,6 @@ enum SandboxFS {
         close(fd)
         return true
     }
-
 
     @discardableResult
     static func remove(_ path: String) -> Bool {

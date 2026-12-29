@@ -540,6 +540,14 @@ enum PatchInstaller {
                 rollback(manifest, folder: folder)
                 return .failure(.write(parent, "no se pudo crear la carpeta: \(String(cString: strerror(errno)))"))
             }
+            // A token issued for an ancestor before the folder existed does not
+            // always cover a directory the install just created (HOLO BLUE's
+            // Optional/ios/gameassetbundles). Grant the folder itself and keep
+            // it alive for the staging and rename below.
+            if !SandboxFS.isWritable(parent) {
+                let parentHandle = SandboxAccess.grant(parent)
+                if parentHandle > 0 { held.append(parentHandle) }
+            }
 
             let existed = SandboxFS.exists(target)
             var backupPath: String?
