@@ -263,11 +263,6 @@ enum PatchActivationStore {
             return .failed("El SHA-256 no coincide con el catálogo.")
         }
 
-        // Only the wording depends on this probe: a package without an in-band
-        // key cannot be written here, and the note says so. Every package that
-        // does carry one runs the install path below, no exceptions.
-        let sealed = PatchPackage.isSealed(packageURL)
-
         // The escape is the primary route: run the chain for this build, then
         // decode the package and write each rule into the real destination
         // inside the target container. This is the same payload shape TryStore
@@ -348,20 +343,12 @@ enum PatchActivationStore {
             return .installed(installed)
         }
 
-        // HOLO BLUE is a skin, not a loadout package: the share sheet's
-        // save option only invited people to download a file they cannot
-        // import by hand. A failure reports the reason instead.
+        // Apply automatically: no share sheet and no "elige el cargador"
+        // prompt. If every direct grant failed, report the precise step.
         if patch.group == "holo" || patch.id == "holo-blue" {
             return .failed(escapeNote ?? "No se pudo escribir \(patch.name) en el contenedor.")
         }
-
-        // A verified package still reaches the user when every write is
-        // refused: the share sheet is the fallback, and the note carries the
-        // precise step that failed instead of a generic "sealed" label.
-        if sealed {
-            return .share(packageURL, escapeNote ?? "El cargador importa este paquete.")
-        }
-        return .share(packageURL, escapeNote)
+        return .failed(escapeNote ?? "No se pudo escribir \(patch.name) en el contenedor.")
     }
 
     private static func elapsed(_ start: UInt64) -> Int {

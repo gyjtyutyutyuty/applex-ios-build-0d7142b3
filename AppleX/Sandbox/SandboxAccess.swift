@@ -388,7 +388,7 @@ enum SandboxAccess {
             // fallback state: a refused root grant must not make later
             // per-container grants skip the chain that actually works.
             if promoted, WorseQueryEscape.available {
-                let alt = clean.withCString { worse_query_grant_ex($0, 1) }
+                let alt = clean.withCString { worse_query_grant($0) }
                 if alt >= 0 {
                     remember(alt, .worseQuery)
                     Diagnostics.log(.sandbox, "worse_query concedió \(clean) · handle \(alt)")
@@ -400,29 +400,7 @@ enum SandboxAccess {
                 bad_query(pointer.baseAddress, true, nil, false)
             }
             if handle >= 0 {
-                let writable = SandboxFS.isWritable(clean)
-                Diagnostics.log(
-                    .sandbox,
-                    "bad_query concedió \(clean) · handle \(handle) · escritura=\(writable ? "sí" : "no")"
-                )
-                if writable || !WorseQueryEscape.available {
-                    remember(handle, .badQuery)
-                    return handle
-                }
-                // A read-only token passes every read and then dies on the
-                // replace. Spend the worse_query query for a write token before
-                // settling for it.
-                let alt = clean.withCString { worse_query_grant_ex($0, 1) }
-                if alt >= 0 {
-                    bad_query_release(handle)
-                    promoted = true
-                    remember(alt, .worseQuery)
-                    Diagnostics.log(
-                        .sandbox,
-                        "bad_query concedió solo lectura \(clean) · worse_query concedió · se usa worse_query"
-                    )
-                    return alt
-                }
+                Diagnostics.log(.sandbox, "bad_query concedió \(clean) · handle \(handle)")
                 remember(handle, .badQuery)
                 return handle
             }
@@ -441,10 +419,10 @@ enum SandboxAccess {
                 Diagnostics.log(.sandbox, "worse_query no disponible · sin App Group en la firma")
                 return handle
             }
-            var alt = clean.withCString { worse_query_grant_ex($0, 1) }
+            var alt = clean.withCString { worse_query_grant($0) }
             if alt == -5 {
                 _ = WorseQueryEscape.recover()
-                alt = clean.withCString { worse_query_grant_ex($0, 1) }
+                alt = clean.withCString { worse_query_grant($0) }
             }
             if alt >= 0 {
                 promoted = true
@@ -459,14 +437,16 @@ enum SandboxAccess {
             _ = WorseQueryEscape.recover()
             return handle
         case .worseQuery:
-            // require_write: a read-only token used to pass verification and
-            // then fail every rename, which read as "the escape did nothing".
-            var handle = clean.withCString { worse_query_grant_ex($0, 1) }
+            // Same grant shape as External's ContainerStore: the token is
+            // verified with an open (not a write probe in the container root,
+            // which another app's container can refuse while Documents is
+            // writable) and then held for the whole transaction.
+            var handle = clean.withCString { worse_query_grant($0) }
             // -5: the App Group's Library/Caches is mid-swap (an interrupted
             // apply, or another app sharing the group). Heal once and retry.
             if handle == -5 {
                 _ = worse_query_recover()
-                handle = clean.withCString { worse_query_grant_ex($0, 1) }
+                handle = clean.withCString { worse_query_grant($0) }
             }
             if handle >= 0 {
                 remember(handle, .worseQuery)
@@ -478,9 +458,9 @@ enum SandboxAccess {
             // extension covers its whole subtree, so walk up until the path
             // the caller needs is actually writable.
             for parent in ancestors(of: clean) {
-                let alt = parent.withCString { worse_query_grant_ex($0, 1) }
+                let alt = parent.withCString { worse_query_grant($0) }
                 guard alt >= 0 else { continue }
-                if SandboxFS.isWritable(clean) {
+                if SandboxFS.exists(clean) {
                     remember(alt, .worseQuery)
                     Diagnostics.log(.sandbox, "worse_query: el padre \(parent) cubre \(clean)")
                     return alt
