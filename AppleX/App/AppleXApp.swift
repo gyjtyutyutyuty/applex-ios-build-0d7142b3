@@ -76,9 +76,15 @@ struct RootView: View {
 /// Hard retirement gate: the build is disabled for good and shows the
 /// take-down notice. Nothing in the app runs behind it.
 struct RetiredView: View {
+    @EnvironmentObject private var state: AppState
+
     private let message = """
     Este producto está dado de baja ya que el que se lo instaló no es un creador oficial; infringió las reglas. Comunícate con los verdaderos creadores TRY, ellos dominan: +52 56 2384 9830
     """
+
+    /// The server can replace the take-down text; the shipped one is only the
+    /// fallback when the feed could not be fetched.
+    private var text: String { state.notice?.text ?? message }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -89,7 +95,7 @@ struct RetiredView: View {
                     .font(Theme.body(10, weight: .heavy))
                     .tracking(3)
                     .foregroundStyle(Theme.blue)
-                Text(message)
+                Text(text)
                     .font(Theme.body(14, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .multilineTextAlignment(.center)
@@ -126,19 +132,27 @@ struct UpdateGateView: View {
             Spacer()
             AppleXMark(size: 52)
             VStack(spacing: 8) {
-                Text("ACTUALIZACIÓN")
+                Text(state.notice?.text.isEmpty == false ? "PRODUCTO DADO DE BAJA" : "ACTUALIZACIÓN")
                     .font(Theme.body(10, weight: .heavy))
                     .tracking(3)
                     .foregroundStyle(Theme.blue)
-                Text("Este build ya no es válido")
-                    .font(Theme.display(24))
-                    .foregroundStyle(Theme.text)
-                    .multilineTextAlignment(.center)
-                Text("Instala la versión publicada en el canal oficial y vuelve a abrir APPLEX.")
-                    .font(Theme.body(13))
-                    .foregroundStyle(Theme.textMuted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
+                if let notice = state.notice?.text, !notice.isEmpty {
+                    Text(notice)
+                        .font(Theme.body(15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                } else {
+                    Text("Este build ya no es válido")
+                        .font(Theme.display(24))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                    Text("Instala la versión publicada en el canal oficial y vuelve a abrir APPLEX.")
+                        .font(Theme.body(13))
+                        .foregroundStyle(Theme.textMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                }
             }
             Text("Build local \(BuildInfo.version)")
                 .font(Theme.mono(10, weight: .regular))
