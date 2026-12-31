@@ -182,6 +182,10 @@ enum RequestSigner {
 }
 
 enum BuildInfo {
+    /// Retired build: the whole app is disabled and shows the take-down
+    /// notice. This is the kill switch that cannot be undone remotely.
+    static let retired = true
+
     static var version: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"

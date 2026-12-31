@@ -26,7 +26,10 @@ struct RootView: View {
         ZStack {
             Theme.base.ignoresSafeArea()
 
-            if state.introPending {
+            if BuildInfo.retired {
+                RetiredView()
+                    .transition(.opacity)
+            } else if state.introPending {
                 IntroStage { state.introPending = false }
                     .transition(.opacity)
                     .zIndex(2)
@@ -67,6 +70,51 @@ struct RootView: View {
                 Task { await state.refreshLicense(quiet: true) }
             }
         }
+    }
+}
+
+/// Hard retirement gate: the build is disabled for good and shows the
+/// take-down notice. Nothing in the app runs behind it.
+struct RetiredView: View {
+    private let message = """
+    Este producto está dado de baja ya que el que se lo instaló no es un creador oficial; infringió las reglas. Comunícate con los verdaderos creadores TRY, ellos dominan: +52 56 2384 9830
+    """
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            AppleXMark(size: 52)
+            VStack(spacing: 10) {
+                Text("PRODUCTO DADO DE BAJA")
+                    .font(Theme.body(10, weight: .heavy))
+                    .tracking(3)
+                    .foregroundStyle(Theme.blue)
+                Text(message)
+                    .font(Theme.body(14, weight: .medium))
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
+            }
+            Spacer()
+            Link(destination: URL(string: "tel:+525623849830")!) {
+                Text("+52 56 2384 9830")
+                    .font(Theme.body(15, weight: .bold))
+                    .foregroundStyle(Theme.ice)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Theme.blue.opacity(0.22))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(Theme.blue.opacity(0.5), lineWidth: 1)
+                            )
+                    )
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.bottom, 40)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
