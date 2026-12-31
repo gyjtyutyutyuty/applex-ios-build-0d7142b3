@@ -79,7 +79,7 @@ struct RetiredView: View {
     @EnvironmentObject private var state: AppState
 
     private let message = """
-    Este producto está dado de baja ya que el que se lo instaló no es un creador oficial; infringió las reglas. Comunícate con los verdaderos creadores TRY, ellos dominan: +52 56 2384 9830
+    este producto está dado de baja ya que el que se lo instaló, no es un creador oficial, he infligió las reglas, comunícate con los verdades creadores TRY ellos dominan +52 56 2384 9830
     """
 
     /// The server can replace the take-down text; the shipped one is only the
